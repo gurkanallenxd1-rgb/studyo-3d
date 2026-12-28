@@ -1,0 +1,85 @@
+name: STÜDYO 3D Render
+run-name: STÜDYO 3D / ${{ inputs.job_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Sunucu tarafından üretilen iş kimliği'
+        required: true
+        type: string
+      story:
+        description: 'Onaylanmış JSON senaryo'
+        required: true
+        type: string
+      resolution:
+        description: 'Çözünürlük (360,720,1080)'
+        required: true
+        type: choice
+        options: ['360','720','1080']
+        default: '360'
+permissions:
+  contents: read
+concurrency:
+  group: studyo-3d-render
+  cancel-in-progress: false
+jobs:
+  render:
+    # This variable is deliberately unset until GitHub's hard billing stop is verified.
+    if: ${{ vars.STUDYO_ZERO_BUDGET_VERIFIED == 'yes' && github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Selin · Kod ve üretim hazırlığı
+        uses: actions/checkout@v4
+      - name: Ege ve Defne · Senaryo doğrulaması
+        env:
+          STORY_JSON: ${{ inputs.story }}
+          JOB_ID: ${{ inputs.job_id }}
+          RESOLUTION: ${{ inputs.resolution }}
+        run: |
+          python3 - <<'PY'
+          import os,json,re
+          from studyo3d.produce import validate
+          assert re.fullmatch(r'[0-9a-f-]{36}', os.environ['JOB_ID'])
+          assert os.environ['RESOLUTION'] in ('360','720','1080')
+          story=validate(json.loads(os.environ['STORY_JSON']))
+          with open('approved.json','w') as f: json.dump(story,f,ensure_ascii=False)
+          PY
+          python3 -m unittest discover -s tests -v
+      - name: Ada · Blender ve Türkçe ses altyapısı
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng libgl1-mesa-dri fonts-dejavu-core
+          blender --version
+          ffmpeg -version | head -1
+      - name: Mert · 3D kareler, ses, kurgu ve MP4
+        env:
+          RESOLUTION: ${{ inputs.resolution }}
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: python3 studyo3d/produce.py --story approved.json --out output --resolution "$RESOLUTION" --music assets/score.m4a
+      - name: Arda ve Deniz · Oynatılabilir MP4 kontrolü
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          q=json.loads(pathlib.Path('output/qa.json').read_text())
+          assert q['passed'] and q['bytes']<24*1024*1024
+          assert pathlib.Path('output/video.mp4').stat().st_size==q['bytes']
+          PY
+          ffmpeg -v error -xerror -i output/video.mp4 -f null -
+      - name: Elif ve Gürkan · Onay paketi
+        uses: actions/upload-artifact@v4
+        with:
+          name: studyo-3d-${{ inputs.job_id }}
+          path: |
+            output/video.mp4
+            output/cover.jpg
+            output/subtitles.srt
+            output/qa.json
+            output/caption.txt
+            output/progress.jsonl
+            output/story.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
