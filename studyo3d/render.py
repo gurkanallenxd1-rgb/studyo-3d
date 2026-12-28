@@ -1,5 +1,5 @@
 """Original procedural 3D art: no external models or textures. Blender headless."""
-import bpy, math, json, os, sys, wave, struct
+import bpy, math, json, os, sys, wave, struct, array
 from mathutils import Vector
 from math import sin,cos,pi
 args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
@@ -20,6 +20,7 @@ def box(name,loc,scale,c,par=None,bevel=.05):
  bpy.ops.mesh.primitive_cube_add(size=1,location=loc);o=bpy.context.object;o.name=name;o.dimensions=scale;bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);finish(o,c,par)
  if bevel:
   m=o.modifiers.new('Rounded edges','BEVEL');m.width=bevel;m.segments=2;m=o.modifiers.new('Normals','WEIGHTED_NORMAL')
+  if hasattr(o.data,'use_auto_smooth'):o.data.use_auto_smooth=True
  return o
 
 def ball(name,loc,scale,c,par=None):
@@ -116,8 +117,15 @@ def envelope(path,fps,duration):
  with wave.open(path) as w:
   data=w.readframes(w.getnframes());rate=w.getframerate();ch=w.getnchannels();width=w.getsampwidth()
  if width!=2:return None
- import numpy as np
- signal=np.frombuffer(data,dtype='<i2').reshape(-1,ch).mean(axis=1)/32768; n=max(1,int(rate/fps));rms=[float(np.sqrt(np.mean(signal[i:i+n]**2))) for i in range(0,len(signal),n)];peak=max(rms or [.1]);return [min(1,max(0,v/(peak*.6))) for v in rms]
+ samples=array.array('h');samples.frombytes(data)
+ if sys.byteorder!='little':samples.byteswap()
+ if ch<1 or len(samples)%ch:return None
+ signal=samples if ch==1 else [sum(samples[i:i+ch])/ch for i in range(0,len(samples),ch)]
+ n=max(1,int(rate/fps));rms=[]
+ for i in range(0,len(signal),n):
+  segment=signal[i:i+n];rms.append(math.sqrt(sum(v*v for v in segment)/len(segment))/32768)
+ peak=max(rms or [0])
+ return [min(1,max(0,v/(peak*.6))) for v in rms] if peak>0 else [0.0]*len(rms)
 
 def animate(scene,actors,cam,idx):
  frames=round(scene['duration']*a.fps);action=scene.get('action','talk');lines=scene['dialogue'];amps={i:envelope(os.path.join(a.audio_dir,f'{idx}_{i}.wav') if a.audio_dir else None,a.fps,scene['duration']) for i in range(2)}
