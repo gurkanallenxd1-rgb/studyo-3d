@@ -11,6 +11,10 @@ on:
         description: 'Onaylanmış JSON senaryo'
         required: true
         type: string
+      budget_month:
+        description: 'Sunucuda ödeme yöntemi olmadığı onaylanan UTC ayı'
+        required: true
+        type: string
       resolution:
         description: 'Çözünürlük (360,720,1080)'
         required: true
@@ -24,13 +28,19 @@ concurrency:
   cancel-in-progress: false
 jobs:
   render:
-    # This variable is deliberately unset until GitHub's hard billing stop is verified.
-    if: ${{ vars.STUDYO_ZERO_BUDGET_VERIFIED == 'yes' && github.event.repository.private }}
+    # This variable is unset until the owner confirms no valid payment method and quota is checked.
+    if: ${{ vars.STUDYO_ZERO_BUDGET_VERIFIED == format('NO_CARD:{0}', inputs.budget_month) && github.event.repository.private && github.repository == 'gurkanallenxd1-rgb/studyo-3d' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Gürkan · Geçerli ay güvenlik kontrolü
+        env:
+          BUDGET_MONTH: ${{ inputs.budget_month }}
+        run: test "$BUDGET_MONTH" = "$(date -u +%Y-%m)"
       - name: Selin · Kod ve üretim hazırlığı
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Ege ve Defne · Senaryo doğrulaması
         env:
           STORY_JSON: ${{ inputs.story }}
@@ -45,20 +55,20 @@ jobs:
           story=validate(json.loads(os.environ['STORY_JSON']))
           with open('approved.json','w') as f: json.dump(story,f,ensure_ascii=False)
           PY
-          python3 -m unittest discover -s tests -v
       - name: Ada · Blender ve Türkçe ses altyapısı
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng libgl1-mesa-dri fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng libgl1-mesa-dri fonts-dejavu-core xvfb xauth
           blender --version
           ffmpeg -version | head -1
+          python3 -m unittest discover -s tests -v
       - name: Mert · 3D kareler, ses, kurgu ve MP4
         env:
           RESOLUTION: ${{ inputs.resolution }}
           EGL_PLATFORM: surfaceless
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: python3 studyo3d/produce.py --story approved.json --out output --resolution "$RESOLUTION" --music assets/score.m4a
+        run: xvfb-run -a python3 studyo3d/produce.py --story approved.json --out output --resolution "$RESOLUTION" --music assets/score.m4a
       - name: Arda ve Deniz · Oynatılabilir MP4 kontrolü
         run: |
           python3 - <<'PY'
