@@ -1,0 +1,63 @@
+name: STÜDYO 360p free quota pilot
+run-name: STÜDYO private 360p pilot 2026-12-29
+on:
+  push:
+    branches: ['pilot/zero-cost-20261229']
+    paths: ['.github/workflows/pilot-zero-cost.yml']
+permissions:
+  contents: read
+concurrency:
+  group: studyo-3d-render
+  cancel-in-progress: false
+jobs:
+  render:
+    # One explicitly authorized test, after owner confirmed no payment method.
+    # GitHub blocks usage beyond the included allowance without a valid payment method.
+    if: ${{ github.event.repository.private && github.repository == 'gurkanallenxd1-rgb/studyo-3d' && github.run_attempt == 1 && !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the private render engine
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install free render dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender ffmpeg espeak-ng libgl1-mesa-dri fonts-dejavu-core xvfb xauth
+          blender --version
+          ffmpeg -version | head -1
+      - name: Validate story and audio unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Render original 30-second vertical animation (360p)
+        env:
+          EGL_PLATFORM: surfaceless
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run -a python3 studyo3d/produce.py --story examples/friends.json --out output --resolution 360 --music assets/score.m4a
+      - name: Verify real MP4
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          q=json.loads(pathlib.Path('output/qa.json').read_text())
+          assert q['passed'] and (q['width'],q['height'],q['duration'],q['scenes'])==(360,640,30,3)
+          assert q['video']=='h264' and q['audio']=='aac'
+          assert 0<q['bytes']<5*1024*1024
+          assert pathlib.Path('output/video.mp4').stat().st_size==q['bytes']
+          print(json.dumps(q,indent=2))
+          PY
+          ffmpeg -v error -xerror -i output/video.mp4 -f null -
+      - name: Retain verified pilot for one day
+        uses: actions/upload-artifact@v4
+        with:
+          name: studyo-private-pilot-360p
+          path: |
+            output/video.mp4
+            output/cover.jpg
+            output/subtitles.srt
+            output/qa.json
+            output/progress.jsonl
+            output/story.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
